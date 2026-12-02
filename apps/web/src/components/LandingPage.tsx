@@ -69,6 +69,7 @@ export function LandingPage() {
           <div className="hero-actions">
             <Link href="/demo" className="button button--orange">Explore the product <ArrowRight size={17} /></Link>
             <Link href="/login" className="button button--outline">Enter workspace <ArrowUpRight size={16} /></Link>
+            <Link href="/judges" className="button button--dark">Interactive judge room <ArrowRight size={16} /></Link>
           </div>
           <div className="hero-proof"><span><CheckCircle2 size={15} /> Manufacturer-led</span><span><CheckCircle2 size={15} /> Open-partner</span><span><CheckCircle2 size={15} /> Evidence-driven</span></div>
         </div>
