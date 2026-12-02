@@ -14,6 +14,7 @@ class PhotoEvidence:
     actor_id: str
     submitted_at: datetime
     image_data_url: str
+    retailer_request_id: str | None = None
     status: str = "PENDING_REVIEW"
     reviewed_at: datetime | None = None
     reviewed_by: str | None = None

@@ -79,5 +79,5 @@ export const api = {
     body: JSON.stringify({ actor_id: actorId, actor_role: "RTM_MANAGER", reason: "Manager-approved after reviewing the current evidence and readiness calculation." }),
   }),
   photoEvidence: (launchId = DEMO_LAUNCH_ID) => request<PhotoEvidenceResponse>(`/evidence/photos?launch_id=${encodeURIComponent(launchId)}`),
-  submitPhotoEvidence: (payload: { launch_id: string; outlet_id: string; actor_id: string; image_data_url: string }) => request<{ id: string; outlet_id: string; status: string; submitted_at: string }>("/evidence/photos", { method: "POST", body: JSON.stringify(payload) }),
+  submitPhotoEvidence: (payload: { launch_id: string; outlet_id: string; actor_id: string; image_data_url: string; retailer_request_id?: string }) => request<{ id: string; outlet_id: string; retailer_request_id: string | null; status: string; submitted_at: string }>("/evidence/photos", { method: "POST", body: JSON.stringify(payload) }),
   reviewPhotoEvidence: (evidenceId: string, payload: { decision: "APPROVE" | "REJECT"; actor_id: string; actor_role: string; reason: string; stock_status: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN"; quantity: number | null }) => request<{ id: string; status: string; readiness_status: string | null }>(`/evidence/photos/${encodeURIComponent(evidenceId)}/review`, { method: "PATCH", body: JSON.stringify(payload) }),};

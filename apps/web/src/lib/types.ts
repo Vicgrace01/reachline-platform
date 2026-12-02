@@ -191,6 +191,7 @@ export interface PhotoEvidence {
   launch_id: string;
   market_id: string;
   outlet_id: string;
+  retailer_request_id: string | null;
   outlet_name: string;
   sku_id: string;
   actor_id: string;

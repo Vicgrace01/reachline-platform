@@ -245,6 +245,7 @@ def list_photo_evidence(launch_id: str, request: Request) -> dict:
             "launch_id": item.launch_id,
             "market_id": item.market_id,
             "outlet_id": item.outlet_id,
+            "retailer_request_id": item.retailer_request_id,
             "outlet_name": getattr(outlet, "name", item.outlet_id),
             "sku_id": item.sku_id,
             "actor_id": item.actor_id,
@@ -270,6 +271,15 @@ def submit_photo_evidence(payload: PhotoEvidenceCreate, request: Request) -> dic
         raise HTTPException(status_code=404, detail="Outlet is not part of this Coverage Mission.")
     if payload.outlet_id not in launch.target_outlet_ids_by_market.get(outlet.market_id, []):
         raise HTTPException(status_code=422, detail="Outlet is not a target outlet for this Coverage Mission.")
+
+    if payload.retailer_request_id:
+        linked_request = repo.get_retailer_request(payload.retailer_request_id)
+        if linked_request is None:
+            raise HTTPException(status_code=404, detail="Linked retailer order was not found.")
+        if linked_request.launch_id != launch.id or linked_request.outlet_id != outlet.id or linked_request.sku_id != launch.sku_id:
+            raise HTTPException(status_code=422, detail="The linked order does not match this outlet and SKU.")
+        if linked_request.status != "DELIVERED":
+            raise HTTPException(status_code=409, detail="Shelf evidence can only be attached to an order confirmed as DELIVERED.")
     item = PhotoEvidence(
         id=f"photo-{uuid4().hex[:12]}",
         launch_id=launch.id,
@@ -279,6 +289,7 @@ def submit_photo_evidence(payload: PhotoEvidenceCreate, request: Request) -> dic
         actor_id=payload.actor_id,
         submitted_at=utc_now(),
         image_data_url=payload.image_data_url,
+        retailer_request_id=payload.retailer_request_id,
     )
     repo.add_photo_evidence(item)
     repo.add_audit_event(AuditEvent(
@@ -290,9 +301,9 @@ def submit_photo_evidence(payload: PhotoEvidenceCreate, request: Request) -> dic
         actor_role="FIELD_CONTRIBUTOR",
         occurred_at=utc_now(),
         reason="A judge submitted a product / shelf photo for human review.",
-        details={"launch_id": launch.id, "market_id": outlet.market_id, "outlet_id": outlet.id, "sku_id": launch.sku_id, "source_kind": SourceKind.CUSTOMER_PROVIDED.value},
+        details={"launch_id": launch.id, "market_id": outlet.market_id, "outlet_id": outlet.id, "sku_id": launch.sku_id, "retailer_request_id": payload.retailer_request_id, "source_kind": SourceKind.CUSTOMER_PROVIDED.value},
     ))
-    return {"id": item.id, "outlet_id": item.outlet_id, "status": item.status, "submitted_at": item.submitted_at.isoformat(), "data_label": "JUDGE-SUBMITTED DEMO PHOTO"}
+    return {"id": item.id, "outlet_id": item.outlet_id, "retailer_request_id": item.retailer_request_id, "status": item.status, "submitted_at": item.submitted_at.isoformat(), "data_label": "JUDGE-SUBMITTED DEMO PHOTO"}
 
 
 @router.patch("/evidence/photos/{evidence_id}/review")

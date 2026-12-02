@@ -71,6 +71,7 @@ class PhotoEvidenceCreate(BaseModel):
     outlet_id: str = Field(min_length=1)
     actor_id: str = Field(min_length=1, max_length=120)
     image_data_url: str = Field(min_length=100, max_length=900_000)
+    retailer_request_id: str | None = None
 
     @model_validator(mode="after")
     def validate_image_data_url(self) -> "PhotoEvidenceCreate":
