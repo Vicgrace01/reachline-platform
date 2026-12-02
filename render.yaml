@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: reachline-platform
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_API_BASE_URL
+        value: /api/v1
+      - key: REACHLINE_API_INTERNAL_URL
+        value: http://127.0.0.1:8000/api/v1
+      - key: PYTHONPATH
+        value: /app/apps/api
+      - key: PYTHONUNBUFFERED
+        value: "1"

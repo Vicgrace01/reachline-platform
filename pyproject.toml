@@ -1,0 +1,10 @@
+[project]
+name = "reachline"
+version = "1.0.0"
+description = "Reachline Adaptive Coverage Orchestration demo"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["apps/api"]
+testpaths = ["apps/api/tests"]
+addopts = "-ra"
