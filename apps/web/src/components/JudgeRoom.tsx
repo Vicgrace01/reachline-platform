@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties, type Rea
 import Link from "next/link";
 import { BadgeCheck, CheckCircle2, CircleAlert, RefreshCw, RotateCcw, ShieldCheck, ShoppingBasket, Store, Users } from "lucide-react";
 import { Brand } from "@/components/Brand";
+import { PhotoEvidencePanel } from "@/components/PhotoEvidencePanel";
 import { api, DEMO_LAUNCH_ID } from "@/lib/api";
 import type { AuditEvent, MarketOutlets, Partner, Readiness, RetailerRequest, Workspace } from "@/lib/types";
 
@@ -59,6 +60,10 @@ export function JudgeRoom() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not refresh the shared demo."); }
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("join") === "field") setRole("FIELD");
+  }, []);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -138,6 +143,7 @@ export function JudgeRoom() {
       </div>
       {error && <div role="alert" style={{ background: "#fff0ed", border: "1px solid #ecc1b8", color: "#983f31", borderRadius: 10, padding: 11, marginBottom: 12, fontSize: 12 }}>{error}<button onClick={() => setError("")} style={{ float: "right", border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>Dismiss</button></div>}
       <div role="status" style={{ background: "#e6f0e6", border: "1px solid #c6ddc9", color: "#28583b", borderRadius: 10, padding: 11, marginBottom: 14, fontSize: 12 }}>{message}</div>
+      <PhotoEvidencePanel role={role} marketId={marketId} outletId={selectedOutlet} actorId={actor} onChange={() => void refresh(marketId)} />
       {loading && !workspace ? <div style={panel}>Connecting to the shared Reachline API…</div> : <>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(310px,1fr))", gap: 14, alignItems: "start" }}>
           <Panel title="Market & outlet intelligence" eyebrow="SELECT A MARKET / INSPECT OUTLETS" action={<Tag color={readiness?.status === "READY" ? "#21865b" : readiness?.status === "HOLD" ? "#c65c47" : "#b47a24"}>{readiness?.status ?? "LOADING"}</Tag>}>

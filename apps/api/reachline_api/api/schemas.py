@@ -64,3 +64,36 @@ class PoolPreviewRequest(BaseModel):
     individual_delivery_cost_per_drop: float = Field(ge=0, le=100000000)
     pooled_route_total_cost: float = Field(ge=0, le=100000000)
     actor_id: str = Field(default="demo-rtm-manager", min_length=1)
+class PhotoEvidenceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    launch_id: str = Field(min_length=1)
+    outlet_id: str = Field(min_length=1)
+    actor_id: str = Field(min_length=1, max_length=120)
+    image_data_url: str = Field(min_length=100, max_length=900_000)
+
+    @model_validator(mode="after")
+    def validate_image_data_url(self) -> "PhotoEvidenceCreate":
+        allowed = ("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")
+        if not self.image_data_url.startswith(allowed):
+            raise ValueError("Upload must be a JPEG, PNG or WebP image data URL.")
+        return self
+
+
+class PhotoEvidenceReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: str = Field(pattern="^(APPROVE|REJECT)$")
+    actor_id: str = Field(min_length=1, max_length=120)
+    actor_role: str = Field(min_length=1)
+    reason: str = Field(min_length=3, max_length=500)
+    stock_status: StockStatus = StockStatus.IN_STOCK
+    quantity: int | None = Field(default=1, ge=0)
+
+    @model_validator(mode="after")
+    def validate_approved_quantity(self) -> "PhotoEvidenceReview":
+        if self.decision == "APPROVE" and self.stock_status == StockStatus.IN_STOCK and (self.quantity is None or self.quantity <= 0):
+            raise ValueError("Approving in-stock photo evidence requires a positive observed quantity.")
+        if self.stock_status == StockStatus.OUT_OF_STOCK and self.quantity not in (None, 0):
+            raise ValueError("Out-of-stock evidence must use quantity 0 or null.")
+        return self

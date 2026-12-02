@@ -7,12 +7,15 @@ from fastapi import APIRouter, HTTPException, Request
 
 from reachline_api.api.schemas import (
     ActivationReleaseRequest,
+    PhotoEvidenceCreate,
+    PhotoEvidenceReview,
     PoolPreviewRequest,
     RetailerRequestCreate,
     RetailerRequestStatusUpdate,
     StockEvidenceCreate,
 )
-from reachline_api.domain.models import AuditEvent, RetailerRequest, SourceKind, utc_now
+from reachline_api.domain.models import AuditEvent, EvidenceType, RetailerRequest, SourceKind, StockObservation, StockStatus, utc_now
+from reachline_api.domain.photo_evidence import PhotoEvidence
 from reachline_api.services.demo_seed import build_demo_seed
 from reachline_api.services.launch_service import LaunchService, _readiness_dict
 
@@ -227,6 +230,128 @@ def pool_demand_preview(payload: PoolPreviewRequest, request: Request) -> dict:
         "data_label": "SYNTHETIC DEMO — DEMAND AND REQUEST RECORDS",
     }
 
+
+
+@router.get("/evidence/photos")
+def list_photo_evidence(launch_id: str, request: Request) -> dict:
+    svc = service(request)
+    svc.require_launch(launch_id)
+    repo = request.app.state.repository
+    rows = []
+    for item in repo.list_photo_evidence(launch_id):
+        outlet = repo.outlets.get(item.outlet_id)
+        rows.append({
+            "id": item.id,
+            "launch_id": item.launch_id,
+            "market_id": item.market_id,
+            "outlet_id": item.outlet_id,
+            "outlet_name": getattr(outlet, "name", item.outlet_id),
+            "sku_id": item.sku_id,
+            "actor_id": item.actor_id,
+            "submitted_at": item.submitted_at.isoformat(),
+            "image_data_url": item.image_data_url,
+            "status": item.status,
+            "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
+            "reviewed_by": item.reviewed_by,
+            "review_reason": item.review_reason,
+            "stock_observation_id": item.stock_observation_id,
+            "data_label": "JUDGE-SUBMITTED DEMO PHOTO â€” NOT GBFOODS PILOT DATA",
+        })
+    return {"launch_id": launch_id, "items": rows, "data_label": "SHARED IN-MEMORY JUDGE DEMO"}
+
+
+@router.post("/evidence/photos", status_code=201)
+def submit_photo_evidence(payload: PhotoEvidenceCreate, request: Request) -> dict:
+    svc = service(request)
+    launch = svc.require_launch(payload.launch_id)
+    repo = request.app.state.repository
+    outlet = repo.outlets.get(payload.outlet_id)
+    if outlet is None or outlet.market_id not in launch.market_ids:
+        raise HTTPException(status_code=404, detail="Outlet is not part of this Coverage Mission.")
+    if payload.outlet_id not in launch.target_outlet_ids_by_market.get(outlet.market_id, []):
+        raise HTTPException(status_code=422, detail="Outlet is not a target outlet for this Coverage Mission.")
+    item = PhotoEvidence(
+        id=f"photo-{uuid4().hex[:12]}",
+        launch_id=launch.id,
+        market_id=outlet.market_id,
+        outlet_id=outlet.id,
+        sku_id=launch.sku_id,
+        actor_id=payload.actor_id,
+        submitted_at=utc_now(),
+        image_data_url=payload.image_data_url,
+    )
+    repo.add_photo_evidence(item)
+    repo.add_audit_event(AuditEvent(
+        id=f"audit-{uuid4().hex[:12]}",
+        event_type="PHOTO_EVIDENCE_SUBMITTED",
+        object_type="OUTLET_PHOTO_EVIDENCE",
+        object_id=item.id,
+        actor_id=payload.actor_id,
+        actor_role="FIELD_CONTRIBUTOR",
+        occurred_at=utc_now(),
+        reason="A judge submitted a product / shelf photo for human review.",
+        details={"launch_id": launch.id, "market_id": outlet.market_id, "outlet_id": outlet.id, "sku_id": launch.sku_id, "source_kind": SourceKind.CUSTOMER_PROVIDED.value},
+    ))
+    return {"id": item.id, "outlet_id": item.outlet_id, "status": item.status, "submitted_at": item.submitted_at.isoformat(), "data_label": "JUDGE-SUBMITTED DEMO PHOTO"}
+
+
+@router.patch("/evidence/photos/{evidence_id}/review")
+def review_photo_evidence(evidence_id: str, payload: PhotoEvidenceReview, request: Request) -> dict:
+    repo = request.app.state.repository
+    item = repo.get_photo_evidence(evidence_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Photo evidence was not found.")
+    if payload.actor_role not in {"RTM_MANAGER", "BRAND_MANAGER", "ADMIN"}:
+        raise HTTPException(status_code=403, detail="Only a manufacturer manager can review photo evidence.")
+    if item.status != "PENDING_REVIEW":
+        raise HTTPException(status_code=409, detail="This photo has already been reviewed.")
+
+    observation_id = None
+    if payload.decision == "APPROVE":
+        observation = StockObservation(
+            id=f"stock-photo-{uuid4().hex[:10]}",
+            outlet_id=item.outlet_id,
+            market_id=item.market_id,
+            sku_id=item.sku_id,
+            quantity=payload.quantity,
+            status=payload.stock_status,
+            observed_at=item.submitted_at,
+            evidence_type=EvidenceType.FIELD_VERIFIED,
+            source_kind=SourceKind.CUSTOMER_PROVIDED,
+            source_label="JUDGE PHOTO â€” VISUALLY REVIEWED BY MANAGER",
+            confidence=0.9,
+        )
+        repo.add_observation(observation)
+        observation_id = observation.id
+        item.status = "APPROVED"
+        item.stock_observation_id = observation.id
+    else:
+        item.status = "REJECTED"
+
+    item.reviewed_at = utc_now()
+    item.reviewed_by = payload.actor_id
+    item.review_reason = payload.reason
+    repo.add_audit_event(AuditEvent(
+        id=f"audit-{uuid4().hex[:12]}",
+        event_type="PHOTO_EVIDENCE_" + item.status,
+        object_type="OUTLET_PHOTO_EVIDENCE",
+        object_id=item.id,
+        actor_id=payload.actor_id,
+        actor_role=payload.actor_role,
+        occurred_at=item.reviewed_at,
+        reason=payload.reason,
+        details={"launch_id": item.launch_id, "market_id": item.market_id, "outlet_id": item.outlet_id, "stock_observation_id": observation_id},
+    ))
+    readiness_status = service(request).readiness(item.launch_id, item.market_id).status.value if observation_id else None
+    return {
+        "id": item.id,
+        "status": item.status,
+        "reviewed_at": item.reviewed_at.isoformat(),
+        "reviewed_by": item.reviewed_by,
+        "stock_observation_id": observation_id,
+        "readiness_status": readiness_status,
+        "data_label": "HUMAN-REVIEWED JUDGE DEMO EVIDENCE",
+    }
 
 @router.post("/demo/reset")
 def reset_demo(request: Request) -> dict:

@@ -186,3 +186,26 @@ export interface AuditResponse {
 export interface ApiErrorShape {
   detail?: string | { message?: string; blockers?: string[] };
 }
+export interface PhotoEvidence {
+  id: string;
+  launch_id: string;
+  market_id: string;
+  outlet_id: string;
+  outlet_name: string;
+  sku_id: string;
+  actor_id: string;
+  submitted_at: string;
+  image_data_url: string;
+  status: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  review_reason: string | null;
+  stock_observation_id: string | null;
+  data_label: string;
+}
+
+export interface PhotoEvidenceResponse {
+  launch_id: string;
+  items: PhotoEvidence[];
+  data_label: string;
+}
