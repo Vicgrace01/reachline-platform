@@ -98,3 +98,27 @@
   .rl-geo-map--compact .rl-map-canvas{height:260px}
   .rl-map-toolbar strong{font-size:9px}
 }
+/* Adaptive partner matching */
+.rl-match-intro{display:flex;align-items:center;justify-content:space-between;gap:15px}
+.rl-match-intro>div{display:flex;flex-direction:column;gap:5px;min-width:0}
+.rl-match-intro>div b{font-size:10px;color:#304133}
+.rl-match-intro>div small{font-size:8px;color:#858f82;line-height:1.55;max-width:650px}
+.rl-match-context{display:flex;gap:9px;flex-wrap:wrap;margin:13px 0}
+.rl-match-context span{padding:8px 10px;background:#f5f3ec;border:1px solid #ebe6da;border-radius:6px;font-size:8px;color:#798174}
+.rl-match-context b{font-size:11px;color:#285c3c;margin-right:3px}
+.rl-match-candidates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.rl-match-card{border:1px solid #dfe8dc;border-radius:8px;padding:13px;background:#fbfdf9;min-width:0}
+.rl-match-card.chosen{border-color:#6f9d78;box-shadow:0 0 0 2px rgba(48,119,68,.09)}
+.rl-match-card.ineligible{background:#faf8f4;border-color:#e9e4d9}
+.rl-match-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.rl-match-card-head>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rl-match-card-head>div small{font-size:7px;letter-spacing:.8px;color:#a48c58;font-weight:800}
+.rl-match-card-head>div b{font-size:10px;color:#304133;overflow-wrap:anywhere}
+.rl-match-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.rl-match-metrics>div{padding:8px;background:#f1f4ee;border-radius:6px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.rl-match-metrics small{font-size:6px;color:#849080;letter-spacing:.55px;font-weight:800}
+.rl-match-metrics b{font-size:9px;color:#314536;overflow-wrap:anywhere}
+.rl-match-reasons{display:flex;flex-direction:column;gap:5px;margin:10px 0}
+.rl-match-reasons span{font-size:7px;line-height:1.45;color:#768172}
+.rl-match-reasons span:before{content:"â€¢";color:#4d895b;margin-right:6px}
+@media(max-width:680px){.rl-match-candidates{grid-template-columns:1fr}.rl-match-intro{align-items:stretch;flex-direction:column}}

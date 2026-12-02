@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Request
 
 from reachline_api.api.schemas import (
     ActivationReleaseRequest,
+    PartnerAssignmentRequest,
+    PartnerMatchRequest,
     PhotoEvidenceCreate,
     PhotoEvidenceReview,
     PoolPreviewRequest,
@@ -18,6 +20,7 @@ from reachline_api.domain.models import AuditEvent, EvidenceType, RetailerReques
 from reachline_api.domain.photo_evidence import PhotoEvidence
 from reachline_api.services.demo_seed import build_demo_seed
 from reachline_api.services.launch_service import LaunchService, _readiness_dict
+from reachline_api.services.partner_matching import PartnerMatchingService
 
 router = APIRouter()
 
@@ -107,6 +110,79 @@ def get_partners(launch_id: str, request: Request) -> dict:
     return {"launch_id": launch_id, "partners": rows, "data_label": launch.demo_label}
 
 
+
+@router.post("/demand/partner-match")
+def match_demand_to_partners(payload: PartnerMatchRequest, request: Request) -> dict:
+    return PartnerMatchingService(request.app.state.repository).match(
+        payload.launch_id,
+        payload.request_ids,
+    )
+
+
+@router.post("/demand/partner-assignment")
+def assign_demand_to_partner(payload: PartnerAssignmentRequest, request: Request) -> dict:
+    repo = request.app.state.repository
+    result = PartnerMatchingService(repo).match(payload.launch_id, payload.request_ids)
+    selected = next(
+        (item for item in result["candidates"] if item["partner_id"] == payload.partner_id),
+        None,
+    )
+    if selected is None:
+        raise HTTPException(status_code=404, detail="Partner is not configured for this market and mission SKU.")
+    if not selected["eligible"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Partner does not meet the current stock and delivery-capacity gates.",
+                "reasons": selected["reasons"],
+            },
+        )
+
+    # Keep the mission's active market distributor aligned with the manager's
+    # latest assignment. Existing unselected requests retain their own partner.
+    launch = repo.get_launch(payload.launch_id)
+    if launch is not None:
+        launch.distributor_by_market[result["market_id"]] = payload.partner_id
+
+    changed: list[str] = []
+    for request_id in result["request_ids"]:
+        order = repo.get_retailer_request(request_id)
+        if order is None:
+            raise HTTPException(status_code=404, detail="A selected request no longer exists.")
+        previous_partner_id = order.partner_id
+        order.partner_id = payload.partner_id
+        changed.append(order.id)
+        repo.add_audit_event(AuditEvent(
+            id=f"audit-{uuid4().hex[:12]}",
+            event_type="DISTRIBUTOR_MATCH_ASSIGNED",
+            object_type="RETAILER_REQUEST",
+            object_id=order.id,
+            actor_id=payload.actor_id,
+            actor_role=payload.actor_role,
+            occurred_at=utc_now(),
+            reason=f"Manager assigned {selected['name']} after reviewing the partner match.",
+            details={
+                "launch_id": payload.launch_id,
+                "market_id": result["market_id"],
+                "partner_id": payload.partner_id,
+                "previous_partner_id": previous_partner_id,
+                "match_rank": selected["rank"],
+                "match_reasons": selected["reasons"],
+                "source_kind": SourceKind.SYNTHETIC_DEMO.value,
+            },
+        ))
+
+    return {
+        "launch_id": payload.launch_id,
+        "market_id": result["market_id"],
+        "partner_id": payload.partner_id,
+        "partner_name": selected["name"],
+        "assigned_request_ids": changed,
+        "assigned_outlet_count": result["selected_outlet_count"],
+        "assignment_status": "ASSIGNED",
+        "data_label": "SYNTHETIC DEMO â€” MANAGER-RECORDED PARTNER ASSIGNMENT",
+    }
+
 @router.get("/launches/{launch_id}/markets/{market_id}/next-wave")
 def get_next_wave(launch_id: str, market_id: str, request: Request) -> dict:
     return service(request).next_wave(launch_id, market_id)
@@ -154,22 +230,47 @@ def create_retailer_request(payload: RetailerRequestCreate, request: Request) ->
         raise HTTPException(status_code=404, detail="Outlet was not found in the selected market.")
     if payload.market_id not in launch.market_ids or payload.outlet_id not in launch.target_outlet_ids_by_market.get(payload.market_id, []):
         raise HTTPException(status_code=422, detail="Outlet is not in the active Coverage Mission.")
-    partner = repo.get_distributor_for_market(launch, payload.market_id)
+
     item = RetailerRequest(
         id=f"req-{uuid4().hex[:10]}", launch_id=payload.launch_id, market_id=payload.market_id,
         outlet_id=payload.outlet_id, sku_id=launch.sku_id, quantity=payload.quantity,
-        status="NEW", created_at=utc_now(), partner_id=partner.id if partner else None,
+        status="NEW", created_at=utc_now(), partner_id=None,
         requested_window=payload.requested_window, note=payload.note, actor_id=payload.actor_id,
     )
     repo.add_retailer_request(item)
+    match_result = PartnerMatchingService(repo).match(payload.launch_id, [item.id])
+    recommended_id = match_result["recommended_partner_id"]
+    matched_partner = repo.distributors.get(recommended_id) if recommended_id else None
+    if matched_partner is not None:
+        item.partner_id = matched_partner.id
+
     repo.add_audit_event(AuditEvent(
         id=f"audit-{uuid4().hex[:10]}", event_type="REPLENISHMENT_REQUEST_CREATED",
         object_type="RETAILER_REQUEST", object_id=item.id, actor_id=payload.actor_id,
         actor_role="RETAILER", occurred_at=utc_now(), reason="Retailer submitted a replenishment request.",
         details={"launch_id": payload.launch_id, "market_id": payload.market_id, "outlet_id": payload.outlet_id, "quantity": payload.quantity, "source_kind": SourceKind.SYNTHETIC_DEMO.value},
     ))
+    if matched_partner is not None:
+        matched = next(candidate for candidate in match_result["candidates"] if candidate["partner_id"] == matched_partner.id)
+        repo.add_audit_event(AuditEvent(
+            id=f"audit-{uuid4().hex[:10]}",
+            event_type="DISTRIBUTOR_AUTO_MATCHED",
+            object_type="RETAILER_REQUEST",
+            object_id=item.id,
+            actor_id="reachline-matching-engine",
+            actor_role="SYSTEM",
+            occurred_at=utc_now(),
+            reason=f"Request was matched to {matched_partner.name} using market, SKU, stock and capacity gates.",
+            details={
+                "launch_id": payload.launch_id,
+                "market_id": payload.market_id,
+                "partner_id": matched_partner.id,
+                "match_rank": matched["rank"],
+                "match_reasons": matched["reasons"],
+                "source_kind": SourceKind.SYNTHETIC_DEMO.value,
+            },
+        ))
     return serialize_request(item, repo.outlets, repo.distributors)
-
 
 @router.patch("/retailer/requests/{request_id}/status")
 def update_retailer_request_status(request_id: str, payload: RetailerRequestStatusUpdate, request: Request) -> dict:
@@ -178,14 +279,89 @@ def update_retailer_request_status(request_id: str, payload: RetailerRequestStat
     if item is None:
         raise HTTPException(status_code=404, detail="Replenishment request not found.")
     transitions = {
-        "NEW": {"ACCEPTED", "REJECTED"}, "ACCEPTED": {"ALLOCATED", "REJECTED"},
-        "ALLOCATED": {"DISPATCHED"}, "DISPATCHED": {"DELIVERED"},
+        "NEW": {"ACCEPTED", "REJECTED"},
+        "ACCEPTED": {"ALLOCATED", "REJECTED"},
+        "ALLOCATED": {"DISPATCHED"},
+        "DISPATCHED": {"DELIVERED"},
     }
     if payload.status not in transitions.get(item.status, set()):
         raise HTTPException(status_code=409, detail=f"Cannot move request from {item.status} to {payload.status}.")
-    allowed_roles = {"RTM_MANAGER", "BRAND_MANAGER", "DISTRIBUTOR", "FIELD_CONTRIBUTOR", "RETAILER", "ADMIN"}
+
+    # Workflow ownership: distributor handles fulfilment; the retailer confirms receipt.
+    # This validates the submitted role for process correctness, not authenticated identity.
+    role_for_transition = {
+        ("NEW", "ACCEPTED"): {"DISTRIBUTOR"},
+        ("NEW", "REJECTED"): {"DISTRIBUTOR"},
+        ("ACCEPTED", "ALLOCATED"): {"DISTRIBUTOR"},
+        ("ACCEPTED", "REJECTED"): {"DISTRIBUTOR"},
+        ("ALLOCATED", "DISPATCHED"): {"DISTRIBUTOR"},
+        ("DISPATCHED", "DELIVERED"): {"RETAILER"},
+    }
+    allowed_roles = role_for_transition.get((item.status, payload.status), set())
     if payload.actor_role not in allowed_roles:
-        raise HTTPException(status_code=403, detail="Role cannot update this replenishment request.")
+        raise HTTPException(
+            status_code=403,
+            detail=f"{payload.actor_role} cannot perform {payload.status} from {item.status}; expected {', '.join(sorted(allowed_roles)) or 'no role'}.",
+        )
+
+    # Check allocated outlet capacity before moving the order into fulfilment.
+    # Inventory is not deducted because the current demo model mixes order cartons
+    # with partner stock quantities and has no shared unit-of-measure contract yet.
+    if payload.status == "ALLOCATED":
+        partner = repo.distributors.get(item.partner_id) if item.partner_id else None
+        if partner is None:
+            raise HTTPException(status_code=409, detail="No eligible distributor is assigned to this request.")
+        active_orders = [
+            order for order in repo.list_retailer_requests(item.launch_id)
+            if order.id != item.id
+            and order.partner_id == item.partner_id
+            and order.status in {"ALLOCATED", "DISPATCHED"}
+        ]
+        reserved_outlets = {order.outlet_id for order in active_orders}
+        if item.outlet_id not in reserved_outlets and len(reserved_outlets) + 1 > partner.delivery_capacity_outlets:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Distributor delivery capacity is fully allocated.",
+                    "available_outlet_slots": max(0, partner.delivery_capacity_outlets - len(reserved_outlets)),
+                },
+            )
+
+    if payload.status == "ALLOCATED":
+        partner = repo.distributors.get(item.partner_id) if item.partner_id else None
+        if partner is None:
+            raise HTTPException(
+                status_code=409,
+                detail="A replenishment request must have an eligible distributor assigned before stock allocation.",
+            )
+        if partner.market_id != item.market_id or partner.sku_id != item.sku_id:
+            raise HTTPException(
+                status_code=409,
+                detail="The assigned distributor does not serve this request's market and SKU.",
+            )
+
+        active_allocations = [
+            order for order in repo.list_retailer_requests(item.launch_id)
+            if order.id != item.id
+            and order.partner_id == partner.id
+            and order.status in {"ALLOCATED", "DISPATCHED"}
+        ]
+        active_outlet_ids = {order.outlet_id for order in active_allocations}
+        occupied_outlet_ids = set(active_outlet_ids)
+        occupied_outlet_ids.add(item.outlet_id)
+        if len(occupied_outlet_ids) > partner.delivery_capacity_outlets:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Distributor delivery capacity would be exceeded.",
+                    "partner_id": partner.id,
+                    "capacity_outlets": partner.delivery_capacity_outlets,
+                    "active_allocated_outlets": len(active_outlet_ids),
+                    "outlets_after_this_allocation": len(occupied_outlet_ids),
+                },
+            )
+
+    previous = item.status
     previous = item.status
     item.status = payload.status
     repo.add_audit_event(AuditEvent(

@@ -74,6 +74,30 @@ def build_demo_seed() -> DemoSeed:
                 required_delivery_outlets=30,
             )
         )
+        # Demo candidates are synthetic profiles used to exercise matching.
+        # They are not real or GBfoods-approved distribution partners.
+        distributors.extend([
+            Distributor(
+                id=f"distributor-regional-{market_index + 1}",
+                name=f"Demo Regional Supply Partner {market_index + 1}",
+                market_id=market_id,
+                sku_id="gino-tomato-mix-classic-50g",
+                available_stock_qty=900 + market_index * 80,
+                required_stock_qty=180,
+                delivery_capacity_outlets=45,
+                required_delivery_outlets=30,
+            ),
+            Distributor(
+                id=f"distributor-local-{market_index + 1}",
+                name=f"Demo Local Distribution Partner {market_index + 1}",
+                market_id=market_id,
+                sku_id="gino-tomato-mix-classic-50g",
+                available_stock_qty=320 + market_index * 40,
+                required_stock_qty=180,
+                delivery_capacity_outlets=16,
+                required_delivery_outlets=30,
+            ),
+        ])
         market_outlet_ids: list[str] = []
         for outlet_index in range(1, 31):
             outlet_id = f"outlet-{market_id[-1]}-{outlet_index:02d}"

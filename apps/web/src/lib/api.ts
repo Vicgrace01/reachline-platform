@@ -3,6 +3,8 @@ import type {
   MarketOutlets,
   NextWave,
   Partner,
+  PartnerAssignmentResponse,
+  PartnerMatchResponse,
   PhotoEvidence,
   PhotoEvidenceResponse,
   PoolPreview,
@@ -80,4 +82,20 @@ export const api = {
   }),
   photoEvidence: (launchId = DEMO_LAUNCH_ID) => request<PhotoEvidenceResponse>(`/evidence/photos?launch_id=${encodeURIComponent(launchId)}`),
   submitPhotoEvidence: (payload: { launch_id: string; outlet_id: string; actor_id: string; image_data_url: string; retailer_request_id?: string }) => request<{ id: string; outlet_id: string; retailer_request_id: string | null; status: string; submitted_at: string }>("/evidence/photos", { method: "POST", body: JSON.stringify(payload) }),
-  reviewPhotoEvidence: (evidenceId: string, payload: { decision: "APPROVE" | "REJECT"; actor_id: string; actor_role: string; reason: string; stock_status: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN"; quantity: number | null }) => request<{ id: string; status: string; readiness_status: string | null }>(`/evidence/photos/${encodeURIComponent(evidenceId)}/review`, { method: "PATCH", body: JSON.stringify(payload) }),};
+  reviewPhotoEvidence: (evidenceId: string, payload: { decision: "APPROVE" | "REJECT"; actor_id: string; actor_role: string; reason: string; stock_status: "IN_STOCK" | "OUT_OF_STOCK" | "UNKNOWN"; quantity: number | null }) => request<{ id: string; status: string; readiness_status: string | null }>(`/evidence/photos/${encodeURIComponent(evidenceId)}/review`, { method: "PATCH", body: JSON.stringify(payload) }),
+  matchPartners: (payload: { launch_id: string; request_ids: string[] }) =>
+    request<PartnerMatchResponse>("/demand/partner-match", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  assignPartner: (payload: {
+    launch_id: string;
+    request_ids: string[];
+    partner_id: string;
+    actor_id: string;
+    actor_role: string;
+  }) =>
+    request<PartnerAssignmentResponse>("/demand/partner-assignment", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),};

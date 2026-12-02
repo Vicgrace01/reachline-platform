@@ -23,12 +23,14 @@ def _create_request(client):
 
 def _deliver_request(client, request_id):
     for next_status in ("ACCEPTED", "ALLOCATED", "DISPATCHED", "DELIVERED"):
+        actor_role = "RETAILER" if next_status == "DELIVERED" else "DISTRIBUTOR"
+        actor_id = "demo-retailer" if actor_role == "RETAILER" else "demo-distributor"
         response = client.patch(
             f"{BASE}/retailer/requests/{request_id}/status",
             json={
                 "status": next_status,
-                "actor_id": "demo-retailer",
-                "actor_role": "RETAILER",
+                "actor_id": actor_id,
+                "actor_role": actor_role,
                 "reason": f"Demo order moved to {next_status}.",
             },
         )

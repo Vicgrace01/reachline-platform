@@ -90,7 +90,7 @@ def test_market_outlets_and_partner_intelligence_are_api_backed(client):
     assert partners.json()["partners"][0]["data_label"].startswith("SYNTHETIC DEMO")
 
 
-def test_retailer_can_submit_request_and_distributor_can_progress_it(client):
+def test_retailer_distributor_delivery_workflow_enforces_step_ownership(client):
     created = client.post(
         f"{BASE}/retailer/requests",
         json={
@@ -105,28 +105,90 @@ def test_retailer_can_submit_request_and_distributor_can_progress_it(client):
     request_id = created.json()["id"]
     assert created.json()["status"] == "NEW"
 
-    accepted = client.patch(
+    retailer_cannot_accept = client.patch(
         f"{BASE}/retailer/requests/{request_id}/status",
         json={
-            "status": "ACCEPTED",
-            "actor_id": "distributor-1-user",
-            "actor_role": "DISTRIBUTOR",
-            "reason": "Stock and delivery capacity confirmed.",
+            "status": "ACCEPTED", "actor_id": "retailer-27", "actor_role": "RETAILER",
+            "reason": "Retailer must not accept its own order.",
         },
     )
-    assert accepted.status_code == 200
-    assert accepted.json()["status"] == "ACCEPTED"
+    assert retailer_cannot_accept.status_code == 403
 
-    invalid = client.patch(
+    for next_status in ("ACCEPTED", "ALLOCATED", "DISPATCHED"):
+        response = client.patch(
+            f"{BASE}/retailer/requests/{request_id}/status",
+            json={
+                "status": next_status,
+                "actor_id": "distributor-1-user",
+                "actor_role": "DISTRIBUTOR",
+                "reason": f"Distributor moved the order to {next_status}.",
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == next_status
+
+    distributor_cannot_confirm_receipt = client.patch(
         f"{BASE}/retailer/requests/{request_id}/status",
         json={
-            "status": "DELIVERED",
-            "actor_id": "distributor-1-user",
-            "actor_role": "DISTRIBUTOR",
-            "reason": "Skip required fulfillment steps.",
+            "status": "DELIVERED", "actor_id": "distributor-1-user", "actor_role": "DISTRIBUTOR",
+            "reason": "Distributor cannot confirm retailer receipt.",
         },
     )
-    assert invalid.status_code == 409
+    assert distributor_cannot_confirm_receipt.status_code == 403
+
+    received = client.patch(
+        f"{BASE}/retailer/requests/{request_id}/status",
+        json={
+            "status": "DELIVERED", "actor_id": "retailer-27", "actor_role": "RETAILER",
+            "reason": "Retailer confirmed the delivered cartons.",
+        },
+    )
+    assert received.status_code == 200
+    assert received.json()["status"] == "DELIVERED"
+
+    audit = client.get(f"{BASE}/launches/{LAUNCH}/audit").json()["events"]
+    order_events = [event for event in audit if event["object_id"] == request_id]
+    assert [event["details"].get("to_status") for event in order_events if event["event_type"] == "REPLENISHMENT_STATUS_UPDATED"] == ["ACCEPTED", "ALLOCATED", "DISPATCHED", "DELIVERED"]
+
+
+def test_allocation_cannot_exceed_distributor_outlet_capacity(client):
+
+    def create_order(outlet_id):
+        response = client.post(
+            f"{BASE}/retailer/requests",
+            json={"launch_id": LAUNCH, "market_id": "market-a", "outlet_id": outlet_id, "quantity": 5},
+        )
+        assert response.status_code == 201
+        return response.json()["id"]
+
+    first = create_order("outlet-a-27")
+    second = create_order("outlet-a-28")
+    first_request = client.app.state.repository.get_retailer_request(first)
+    second_request = client.app.state.repository.get_retailer_request(second)
+    assert first_request is not None and second_request is not None
+    assert first_request.partner_id is not None
+    assert first_request.partner_id == second_request.partner_id
+    client.app.state.repository.distributors[first_request.partner_id].delivery_capacity_outlets = 1
+
+    for order_id in (first, second):
+        accepted = client.patch(
+            f"{BASE}/retailer/requests/{order_id}/status",
+            json={"status": "ACCEPTED", "actor_id": "dist-1", "actor_role": "DISTRIBUTOR", "reason": "Accepted for stock check."},
+        )
+        assert accepted.status_code == 200
+
+    allocated = client.patch(
+        f"{BASE}/retailer/requests/{first}/status",
+        json={"status": "ALLOCATED", "actor_id": "dist-1", "actor_role": "DISTRIBUTOR", "reason": "Reserved available stock."},
+    )
+    assert allocated.status_code == 200
+
+    over_allocation = client.patch(
+        f"{BASE}/retailer/requests/{second}/status",
+        json={"status": "ALLOCATED", "actor_id": "dist-1", "actor_role": "DISTRIBUTOR", "reason": "Attempt second reservation."},
+    )
+    assert over_allocation.status_code == 409
+    assert "capacity" in over_allocation.json()["detail"]["message"].lower()
 
 
 def test_pooled_order_preview_uses_entered_cost_assumptions(client):

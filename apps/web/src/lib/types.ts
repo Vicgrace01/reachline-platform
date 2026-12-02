@@ -210,3 +210,52 @@ export interface PhotoEvidenceResponse {
   items: PhotoEvidence[];
   data_label: string;
 }
+export interface PartnerMatchCandidate {
+  partner_id: string;
+  name: string;
+  market_id: string;
+  sku_id: string;
+  available_stock_qty: number;
+  required_stock_qty: number;
+  delivery_capacity_outlets: number;
+  reserved_delivery_outlets: number;
+  remaining_delivery_capacity_outlets: number;
+  required_delivery_outlets: number;
+  stock_threshold_met: boolean;
+  capacity_sufficient: boolean;
+  eligible: boolean;
+  assigned_requests: number;
+  accepted_requests: number;
+  delivered_requests: number;
+  acceptance_rate_percent: number | null;
+  delivery_completion_rate_percent: number | null;
+  stock_headroom_ratio: number;
+  capacity_headroom_ratio: number;
+  reasons: string[];
+  data_label: string;
+  rank: number;
+}
+
+export interface PartnerMatchResponse {
+  launch_id: string;
+  market_id: string;
+  sku_id: string;
+  request_ids: string[];
+  selected_outlet_count: number;
+  requested_quantity_cartons: number;
+  recommended_partner_id: string | null;
+  stock_unit_note: string;
+  candidates: PartnerMatchCandidate[];
+  data_label: string;
+}
+
+export interface PartnerAssignmentResponse {
+  launch_id: string;
+  market_id: string;
+  partner_id: string;
+  partner_name: string;
+  assigned_request_ids: string[];
+  assigned_outlet_count: number;
+  assignment_status: "ASSIGNED";
+  data_label: string;
+}

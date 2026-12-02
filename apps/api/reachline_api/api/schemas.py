@@ -64,6 +64,18 @@ class PoolPreviewRequest(BaseModel):
     individual_delivery_cost_per_drop: float = Field(ge=0, le=100000000)
     pooled_route_total_cost: float = Field(ge=0, le=100000000)
     actor_id: str = Field(default="demo-rtm-manager", min_length=1)
+class PartnerMatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    launch_id: str = Field(min_length=1)
+    request_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class PartnerAssignmentRequest(PartnerMatchRequest):
+    partner_id: str = Field(min_length=1)
+    actor_id: str = Field(default="demo-rtm-manager", min_length=1, max_length=120)
+    actor_role: str = Field(pattern="^(RTM_MANAGER|BRAND_MANAGER|ADMIN)$")
+
 class PhotoEvidenceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

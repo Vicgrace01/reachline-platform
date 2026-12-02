@@ -14,6 +14,7 @@ import { PhotoEvidencePanel } from "@/components/PhotoEvidencePanel";
 import { api, DEMO_LAUNCH_ID, ReachlineApiError } from "@/lib/api";
 import type {
   AuditEvent, AuditResponse, MarketOutlets, NextWave, OrderStatus, Partner, PoolPreview,
+  PartnerMatchResponse,
   Readiness, RetailerRequest, UserRole, Workspace,
 } from "@/lib/types";
 
@@ -274,7 +275,7 @@ export function WorkspaceApp() {
           {section === "overview" && <OverviewPage workspace={workspace} markets={allMarkets} outlets={marketData?.outlets || []} requests={requests} partners={partners} selectedMarket={selectedMarket} setMarket={changeMarket} approve={approveMission} busy={busy} nextWave={nextWave} actorRole={role} />}
           {section === "missions" && <MissionsPage workspace={workspace} markets={allMarkets} selectedMarket={selectedMarket} setMarket={changeMarket} readiness={readiness} nextWave={nextWave} approve={approveMission} busy={busy} />}
           {section === "markets" && <MarketsPage markets={allMarkets} selectedMarket={selectedMarket} setMarket={changeMarket} data={marketData} query={query} setQuery={setQuery} role={role} />}
-          {section === "demand" && <DemandPage role={role} requests={visibleRequests} outlets={allOutlets} selectedMarket={selectedMarket} setMarket={changeMarket} markets={allMarkets} selected={selectedRequests} setSelected={setSelectedRequests} individualCost={individualCost} setIndividualCost={setIndividualCost} pooledCost={pooledCost} setPooledCost={setPooledCost} pool={pool} runPool={runPoolPreview} poolError={costPreviewError} outlet={newOutlet} setOutlet={setNewOutlet} quantity={newQuantity} setQuantity={setNewQuantity} createRequest={createRequest} busy={busy} update={updateRequest} />}
+          {section === "demand" && <DemandPage role={role} requests={visibleRequests} actorId={actorId} onChanged={() => void refresh(selectedMarket)} outlets={allOutlets} selectedMarket={selectedMarket} setMarket={changeMarket} markets={allMarkets} selected={selectedRequests} setSelected={setSelectedRequests} individualCost={individualCost} setIndividualCost={setIndividualCost} pooledCost={pooledCost} setPooledCost={setPooledCost} pool={pool} runPool={runPoolPreview} poolError={costPreviewError} outlet={newOutlet} setOutlet={setNewOutlet} quantity={newQuantity} setQuantity={setNewQuantity} createRequest={createRequest} busy={busy} update={updateRequest} />}
           {section === "partners" && <PartnersPage partners={partners} role={role} />}
           {section === "execution" && <ExecutionPage role={role} requests={visibleRequests} audit={audit} update={updateRequest} query={query} setQuery={setQuery} busy={busy} />}
           {section === "availability" && <>
@@ -352,12 +353,184 @@ function MarketsPage({ markets, selectedMarket, setMarket, data, query, setQuery
   </>;
 }
 
-function DemandPage({ role, requests, outlets, selectedMarket, setMarket, markets, selected, setSelected, individualCost, setIndividualCost, pooledCost, setPooledCost, pool, runPool, poolError, outlet, setOutlet, quantity, setQuantity, createRequest, busy, update }: { role: UserRole; requests: RetailerRequest[]; outlets: MarketOutlets["outlets"]; selectedMarket: string; setMarket:(id:string)=>void; markets:Workspace["markets"]; selected:string[]; setSelected:(ids:string[])=>void; individualCost:string; setIndividualCost:(s:string)=>void; pooledCost:string; setPooledCost:(s:string)=>void; pool:PoolPreview|null; runPool:()=>void; poolError:string; outlet:string; setOutlet:(s:string)=>void; quantity:string; setQuantity:(s:string)=>void; createRequest:()=>void; busy:boolean; update:(r:RetailerRequest,s:OrderStatus)=>void }) {
-  const isRetailer=role==="RETAILER";
-  const candidates=requests.filter(r=>r.status==="NEW");
-  return <><div className="rl-grid-main"><Panel title={isRetailer?"Request replenishment":"Retailer demand queue"} eyebrow={isRetailer?"YOUR SHOP / NEW REQUEST":"REQUEST CAPTURE / OPEN DEMAND"}><div className="rl-form-grid"><label>Market<select value={selectedMarket} onChange={e=>setMarket(e.target.value)}>{markets.map(m=><option key={m.market.id} value={m.market.id}>{m.market.name}</option>)}</select></label><label>Retail outlet<select value={outlet} onChange={e=>setOutlet(e.target.value)}>{outlets.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label><label>Quantity (cartons)<input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(e.target.value)}/></label><label>Requested window<select defaultValue="NEXT_AVAILABLE"><option value="NEXT_AVAILABLE">Next available</option><option value="TODAY">Today</option><option value="NEXT_48_HOURS">Next 48 hours</option></select></label></div><div className="rl-form-actions"><span className="rl-muted-note">Request creates a synthetic demo record and an audit event.</span><button className="rl-button primary" onClick={createRequest} disabled={busy}><Plus size={15}/> Submit replenishment</button></div></Panel><Panel title="Demand pooling preview" eyebrow="PATH A / DENSE RETAIL"><p className="rl-muted-paragraph">Select two or more NEW requests for the same market and SKU. Enter the individual-drop and consolidated-route costs to compare service economics.</p><div className="rl-form-grid"><label>Individual delivery cost / drop (₦)<input type="number" min="0" value={individualCost} onChange={e=>setIndividualCost(e.target.value)}/></label><label>Pooled route total cost (₦)<input type="number" min="0" value={pooledCost} onChange={e=>setPooledCost(e.target.value)}/></label></div><button className="rl-button dark" onClick={runPool} disabled={busy||selected.length<2}><Waypoints size={15}/> Calculate pooled economics</button>{poolError&&<div className="rl-error-text">{poolError}</div>}{pool&&<div className="rl-pool-result"><div><small>ESTIMATED COST DIFFERENCE</small><strong>{money(pool.estimated_saving)}</strong><b>{pool.estimated_saving_percent===null?"—":`${pool.estimated_saving_percent.toFixed(1)}% lower under entered assumptions`}</b></div><div className="rl-pool-stats"><span><b>{money(pool.individual_total_cost)}</b><small>Separate drops</small></span><span><b>{money(pool.pooled_route_total_cost)}</b><small>One pooled route</small></span><span><b>{money(pool.cost_per_outlet_pooled)}</b><small>Per outlet pooled</small></span><span><b>{pool.total_quantity}</b><small>Cartons requested</small></span></div><small className="rl-caution">{pool.assumption_label} · {pool.data_label}</small></div>}</Panel></div><Panel title="Replenishment requests" eyebrow="OUTLET-SKU DEMAND" action={<span className="rl-chip">{requests.length} records</span>}><div className="rl-table-wrap"><table className="rl-table"><thead><tr><th>Select</th><th>Request</th><th>Retail outlet</th><th>Quantity</th><th>Partner</th><th>Status</th><th>Next action</th></tr></thead><tbody>{requests.map(r=><tr key={r.id}><td><input type="checkbox" disabled={r.status!=="NEW"} checked={selected.includes(r.id)} onChange={e=>setSelected(e.target.checked?[...selected,r.id]:selected.filter(id=>id!==r.id))}/></td><td><b>{r.id}</b><small>{time(r.created_at)}</small></td><td>{r.outlet_name}</td><td>{r.quantity} cartons</td><td>{r.partner_name||"Awaiting partner"}</td><td><Pill value={r.status}/></td><td>{r.status==="NEW"&&role==="DISTRIBUTOR"?<button className="rl-button tiny" onClick={()=>update(r,"ACCEPTED")} disabled={busy}>Accept</button>:r.status==="NEW"&&isRetailer?<span className="rl-muted-note">Awaiting partner</span>:<span className="rl-muted-note">{nice(r.status)}</span>}</td></tr>)}</tbody></table></div></Panel></>;
-}
+function DemandPage({
+  role, requests, outlets, selectedMarket, setMarket, markets, selected, setSelected,
+  individualCost, setIndividualCost, pooledCost, setPooledCost, pool, runPool, poolError,
+  outlet, setOutlet, quantity, setQuantity, createRequest, busy, update, actorId, onChanged,
+}: {
+  role: UserRole;
+  requests: RetailerRequest[];
+  outlets: MarketOutlets["outlets"];
+  selectedMarket: string;
+  setMarket: (id: string)=>void;
+  markets: Workspace["markets"];
+  selected: string[];
+  setSelected: (ids: string[])=>void;
+  individualCost: string;
+  setIndividualCost: (s: string)=>void;
+  pooledCost: string;
+  setPooledCost: (s: string)=>void;
+  pool: PoolPreview|null;
+  runPool: ()=>void;
+  poolError: string;
+  outlet: string;
+  setOutlet: (s:string)=>void;
+  quantity: string;
+  setQuantity: (s:string)=>void;
+  createRequest: ()=>void;
+  busy: boolean;
+  update: (r:RetailerRequest,s:OrderStatus)=>void;
+  actorId: string;
+  onChanged: ()=>void;
+}) {
+  const isRetailer = role === "RETAILER";
+  const canMatch = role === "MANUFACTURER";
+  const [matchResult, setMatchResult] = useState<PartnerMatchResponse|null>(null);
+  const [chosenPartner, setChosenPartner] = useState("");
+  const [matching, setMatching] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const [matchError, setMatchError] = useState("");
+  const [matchMessage, setMatchMessage] = useState("");
+  const selectedNew = requests.filter(r => selected.includes(r.id) && r.status === "NEW");
 
+  async function findPartnerMatches() {
+    setMatchError("");
+    setMatchMessage("");
+    setChosenPartner("");
+    if (selectedNew.length === 0) {
+      setMatchError("Select at least one NEW replenishment request first.");
+      return;
+    }
+    setMatching(true);
+    try {
+      const result = await api.matchPartners({
+        launch_id: DEMO_LAUNCH_ID,
+        request_ids: selectedNew.map(r => r.id),
+      });
+      setMatchResult(result);
+      setChosenPartner(result.recommended_partner_id || "");
+      setMatchMessage(
+        result.recommended_partner_id
+          ? "A recommended candidate is available. Review the eligibility gates and reasons before assigning."
+          : "No candidate currently meets both the declared stock and delivery-capacity gates.",
+      );
+    } catch (error) {
+      setMatchError(error instanceof Error ? error.message : "Partner matching failed.");
+      setMatchResult(null);
+    } finally {
+      setMatching(false);
+    }
+  }
+
+  async function assignSelectedPartner() {
+    if (!matchResult || !chosenPartner) return;
+    setAssigning(true);
+    setMatchError("");
+    setMatchMessage("");
+    try {
+      const result = await api.assignPartner({
+        launch_id: DEMO_LAUNCH_ID,
+        request_ids: matchResult.request_ids,
+        partner_id: chosenPartner,
+        actor_id: actorId,
+        actor_role: roleMeta[role].apiRole,
+      });
+      setSelected([]);
+      setMatchResult(null);
+      setChosenPartner("");
+      setMatchMessage(`${result.partner_name} assigned to ${result.assigned_request_ids.length} selected request(s). Assignment recorded in audit history.`);
+      onChanged();
+    } catch (error) {
+      setMatchError(error instanceof Error ? error.message : "Partner assignment failed.");
+    } finally {
+      setAssigning(false);
+    }
+  }
+
+  return <>
+    <div className="rl-grid-main">
+      <Panel title={isRetailer ? "Request replenishment" : "Retailer demand queue"} eyebrow={isRetailer ? "YOUR SHOP / NEW REQUEST" : "REQUEST CAPTURE / OPEN DEMAND"}>
+        <div className="rl-form-grid">
+          <label>Market<select value={selectedMarket} onChange={e=>setMarket(e.target.value)}>{markets.map(m=><option key={m.market.id} value={m.market.id}>{m.market.name}</option>)}</select></label>
+          <label>Retail outlet<select value={outlet} onChange={e=>setOutlet(e.target.value)}>{outlets.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+          <label>Quantity (cartons)<input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
+          <label>Requested window<select defaultValue="NEXT_AVAILABLE"><option value="NEXT_AVAILABLE">Next available</option><option value="TODAY">Today</option><option value="NEXT_48_HOURS">Next 48 hours</option></select></label>
+        </div>
+        <div className="rl-form-actions"><span className="rl-muted-note">New requests are matched against the market's synthetic partner candidates when possible.</span><button className="rl-button primary" onClick={createRequest} disabled={busy}><Plus size={15}/> Submit replenishment</button></div>
+      </Panel>
+      <Panel title="Demand pooling preview" eyebrow="PATH A / DENSE RETAIL">
+        <p className="rl-muted-paragraph">Select two or more NEW requests for the same market and SKU. Enter the individual-drop and consolidated-route costs to compare service economics.</p>
+        <div className="rl-form-grid">
+          <label>Individual delivery cost / drop (â‚¦)<input type="number" min="0" value={individualCost} onChange={e=>setIndividualCost(e.target.value)}/></label>
+          <label>Pooled route total cost (â‚¦)<input type="number" min="0" value={pooledCost} onChange={e=>setPooledCost(e.target.value)}/></label>
+        </div>
+        <button className="rl-button dark" onClick={runPool} disabled={busy||selected.length<2}><Waypoints size={15}/> Calculate pooled economics</button>
+        {poolError&&<div className="rl-error-text">{poolError}</div>}
+        {pool&&<div className="rl-pool-result">
+          <div><small>ESTIMATED COST DIFFERENCE</small><strong>{money(pool.estimated_saving)}</strong><b>{pool.estimated_saving_percent===null?"â€”":`${pool.estimated_saving_percent.toFixed(1)}% lower under entered assumptions`}</b></div>
+          <div className="rl-pool-stats"><span><b>{money(pool.individual_total_cost)}</b><small>Separate drops</small></span><span><b>{money(pool.pooled_route_total_cost)}</b><small>One pooled route</small></span><span><b>{money(pool.cost_per_outlet_pooled)}</b><small>Per outlet pooled</small></span><span><b>{pool.total_quantity}</b><small>Cartons requested</small></span></div>
+          <small className="rl-caution">{pool.assumption_label} Â· {pool.data_label}</small>
+        </div>}
+      </Panel>
+    </div>
+
+    {canMatch&&<Panel title="Adaptive distributor matching" eyebrow="MATCH / EXPLAIN / ASSIGN">
+      <div className="rl-match-intro">
+        <div><b>{selectedNew.length} NEW requests selected</b><small>The matcher checks market, SKU, declared stock threshold, outlet capacity and observed request history.</small></div>
+        <button className="rl-button primary" onClick={()=>void findPartnerMatches()} disabled={matching||assigning||selectedNew.length===0}>
+          <Waypoints size={14}/>{matching?"Evaluating partnersâ€¦":"Find best-fit partners"}
+        </button>
+      </div>
+      {matchError&&<div className="rl-place-error">{matchError}</div>}
+      {matchMessage&&<div className="rl-place-message">{matchMessage}</div>}
+      {matchResult&&<>
+        <div className="rl-match-context">
+          <span><b>{matchResult.selected_outlet_count}</b> outlets</span>
+          <span><b>{matchResult.requested_quantity_cartons}</b> cartons requested</span>
+          <span><b>{matchResult.candidates.filter(c=>c.eligible).length}</b> eligible candidates</span>
+        </div>
+        <div className="rl-match-candidates">
+          {matchResult.candidates.map(candidate=><article className={`rl-match-card ${!candidate.eligible?"ineligible":chosenPartner===candidate.partner_id?"chosen":""}`} key={candidate.partner_id}>
+            <div className="rl-match-card-head">
+              <div><small>RANK #{candidate.rank}</small><b>{candidate.name}</b></div>
+              <Pill value={candidate.eligible?"ELIGIBLE":"NOT_ELIGIBLE"}/>
+            </div>
+            <div className="rl-match-metrics">
+              <div><small>DECLARED STOCK</small><b>{candidate.available_stock_qty.toLocaleString()} / {candidate.required_stock_qty.toLocaleString()}</b></div>
+              <div><small>OUTLET CAPACITY</small><b>{candidate.remaining_delivery_capacity_outlets} free / {candidate.delivery_capacity_outlets} total</b></div>
+              <div><small>DELIVERY COMPLETION</small><b>{candidate.delivery_completion_rate_percent===null?"No history":pct(candidate.delivery_completion_rate_percent)}</b></div>
+              <div><small>ACCEPTANCE</small><b>{candidate.acceptance_rate_percent===null?"No history":pct(candidate.acceptance_rate_percent)}</b></div>
+            </div>
+            <div className="rl-match-reasons">{candidate.reasons.map(reason=><span key={reason}>{reason}</span>)}</div>
+            {candidate.eligible&&<button className={`rl-button tiny ${chosenPartner===candidate.partner_id?"primary":"secondary"}`} onClick={()=>setChosenPartner(candidate.partner_id)}>
+              {chosenPartner===candidate.partner_id?"Selected for assignment":"Select this partner"}
+            </button>}
+          </article>)}
+          {matchResult.candidates.length===0&&<Empty title="No matching partner profiles" detail="No demo partner is configured for this market and mission SKU."/>}
+        </div>
+        <div className="rl-info-strip"><CircleAlert size={15}/><span>{matchResult.stock_unit_note}</span></div>
+        <div className="rl-form-actions">
+          <span className="rl-muted-note">Selected NEW requests are assigned; the chosen partner becomes the active market partner used by readiness. Unselected existing requests keep their current assignment.</span>
+          <button className="rl-button primary" onClick={()=>void assignSelectedPartner()} disabled={!chosenPartner||assigning||!matchResult.candidates.some(c=>c.partner_id===chosenPartner&&c.eligible)}>
+            {assigning?"Assigningâ€¦":"Assign selected requests"}
+          </button>
+        </div>
+      </>}
+    </Panel>}
+
+    <Panel title="Replenishment requests" eyebrow="OUTLET-SKU DEMAND" action={<span className="rl-chip">{requests.length} records</span>}>
+      <div className="rl-table-wrap"><table className="rl-table"><thead><tr><th>Select</th><th>Request</th><th>Retail outlet</th><th>Quantity</th><th>Partner</th><th>Status</th><th>Next action</th></tr></thead>
+        <tbody>{requests.map(r=><tr key={r.id}>
+          <td><input type="checkbox" disabled={r.status!=="NEW"} checked={selected.includes(r.id)} onChange={e=>setSelected(e.target.checked?[...selected,r.id]:selected.filter(id=>id!==r.id))}/></td>
+          <td><b>{r.id}</b><small>{time(r.created_at)}</small></td>
+          <td>{r.outlet_name}</td><td>{r.quantity} cartons</td><td>{r.partner_name||"Awaiting partner"}</td><td><Pill value={r.status}/></td>
+          <td>{r.status==="NEW"&&role==="DISTRIBUTOR"?<button className="rl-button tiny" onClick={()=>update(r,"ACCEPTED")} disabled={busy}>Accept</button>:r.status==="NEW"&&isRetailer?<span className="rl-muted-note">Awaiting partner</span>:<span className="rl-muted-note">{nice(r.status)}</span>}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {requests.length===0&&<Empty title="No requests in this view" detail="Submit a replenishment request to start the workflow."/>}
+    </Panel>
+  </>;
+}
 function PartnersPage({ partners, role }: { partners:Partner[]; role:UserRole }) {
   return <><div className="rl-metric-grid"><Metric label="Connected partner profiles" value={partners.length} detail="One synthetic partner per market cluster" icon={Truck}/><Metric label="Total available stock" value={partners.reduce((s,p)=>s+p.available_stock_qty,0).toLocaleString()} detail="Units reported by demo partners" icon={Boxes} accent="orange"/><Metric label="Total delivery capacity" value={partners.reduce((s,p)=>s+p.delivery_capacity_outlets,0)} detail="Outlet capacity recorded in seed data" icon={Route} accent="gold"/><Metric label="Delivered requests" value={partners.reduce((s,p)=>s+p.delivered_requests,0)} detail="Synthetic request history" icon={PackageCheck}/></div><div className="rl-partner-grid">{partners.map(p=><article className="rl-partner-card" key={p.id}><div className="rl-partner-top"><span className="rl-partner-icon"><Truck size={20}/></span><Pill value={p.acceptance_rate_percent===null?"UNKNOWN":p.acceptance_rate_percent>=70?"READY":"CONDITIONAL"}/></div><small>{p.market_name}</small><h3>{p.name}</h3><p>SKU coverage: {p.sku_id}</p><div className="rl-partner-metrics"><div><b>{p.available_stock_qty.toLocaleString()}</b><span>Available units</span></div><div><b>{p.delivery_capacity_outlets}</b><span>Outlet capacity</span></div><div><b>{pct(p.acceptance_rate_percent)}</b><span>Acceptance</span></div><div><b>{pct(p.delivery_completion_rate_percent)}</b><span>Completion</span></div></div><div className="rl-partner-bars"><div><span>Acceptance</span><i><b style={{width:`${p.acceptance_rate_percent||0}%`}}/></i></div><div><span>Delivery completion</span><i><b style={{width:`${p.delivery_completion_rate_percent||0}%`}}/></i></div></div><small className="rl-muted-note">{p.assigned_requests} assigned · {p.delivered_requests} delivered · {p.rejected_requests} rejected</small></article>)}</div><div className="rl-info-strip"><ShieldCheck size={17}/><span>Partner rankings use the available synthetic request history. Priority allocation, rebate and incentive decisions are not activated by this prototype.</span></div></>;
 }
